@@ -23,6 +23,8 @@ import productDescriptionRouter from './router/productDescriptionRouter.js';
 import inkPriceRouter from './router/inkPriceRouter.js';
 import stockRouter from './router/stockRouter.js';
 import sharedNoteRouter from './router/sharedNoteRouter.js';
+import creditorRouter from './router/creditorRouter.js';
+import debtorRouter from './router/debtorRouter.js';
 import { startSharedNoteFileCleanupJob } from './service/sharedNoteFileCleanupJob.js';
 import { startLineDigestJob } from './service/lineDigestJob.js';
 import { requestContext } from './middleware/requestContext.js';
@@ -99,6 +101,8 @@ app.use(productDescriptionRouter);
 app.use(inkPriceRouter);
 app.use(stockRouter);
 app.use(sharedNoteRouter);
+app.use('/creditors', creditorRouter);
+app.use('/debtors', debtorRouter);
 
 app.post('/__deploy-check', (req, res) => {
   res.status(200).json({ ok: true, ts: new Date().toISOString() });

@@ -87,6 +87,58 @@ test('creating another delivery note leaves QT-1410 and its bill number unchange
     assert.equal(state.documents[1].current_status, 'DELIVERY_NOTE');
 });
 
+for (const isBorrow of [0, 1]) {
+    test(`new ${isBorrow ? 'borrow slips' : 'quotations'} for the Nakhon Sawan PAO require a contact`, async () => {
+        const { state, request } = await setup([]);
+        const draft = { customer_name: 'องค์การบริหารส่วนจังหวัด นครสวรรค์', is_borrow: isBorrow };
+
+        for (const name of [undefined, '  ', 123]) {
+            const response = await request('createQuotation', { ...draft, contact_person: name });
+            assert.equal(response.statusCode, 400);
+            assert.match(response.body.message, /กรุณากรอกชื่อผู้ติดต่อ/);
+        }
+        assert.equal(state.documents.length, 0);
+
+        const response = await request('createQuotation', { ...draft, contact_person: '  ผู้ติดต่อทดสอบ  ' });
+        assert.equal(response.statusCode, 201);
+        assert.equal(state.documents[0].contact_person, 'ผู้ติดต่อทดสอบ');
+    });
+}
+
+test('other organizations and edits to older quotations can omit a contact', async () => {
+    const old = { id: 'QT-1410', current_status: 'QUOTATION', customer_name: 'องค์การบริหารส่วนจังหวัดนครสวรรค์', contact_person: null };
+    const { state, request } = await setup([old]);
+
+    const created = await request('createQuotation', { customer_name: 'องค์การบริหารส่วนจังหวัดนครนายก' });
+    assert.equal(created.statusCode, 201);
+    assert.equal(state.documents[1].contact_person, null);
+
+    const updated = await request('updateQuotation', { customer_name: old.customer_name, contact_person: null });
+    assert.equal(updated.statusCode, 200);
+    assert.equal(state.documents[0].contact_person, null);
+});
+
+test('saving an older borrow slip preserves omitted notes, return terms and contact', async () => {
+    const savedFields = {
+        remark: 'หมายเหตุเดิม',
+        price_validity_days: 30,
+        valid_until_str: '28-12-2569',
+        valid_until: '2026-12-28',
+        contact_person: 'ผู้ติดต่อเดิม',
+    };
+    const { state, request } = await setup([{
+        id: 'BR-100', current_status: 'QUOTATION', is_borrow: 1, ...savedFields,
+    }]);
+    const response = await request('updateQuotation', {
+        is_borrow: 1, customer_name: 'หน่วยงานทดสอบ', issue_date: '2026-11-29',
+    }, 'BR-100');
+    assert.equal(response.statusCode, 200);
+    assert.equal(state.documents[0].issue_date, '2026-11-29');
+    for (const [field, value] of Object.entries(savedFields)) {
+        assert.equal(state.documents[0][field], value, field);
+    }
+});
+
 for (const handler of ['updateQuotation', 'updateQuotationStatus']) {
     test(`${handler} rejects an unconfirmed delivery-to-quotation rollback before writing`, async () => {
         const { state, request } = await setup();

@@ -1,5 +1,13 @@
 # Datacom_BE
 
+## Creditors
+
+Run `node db/run_creditors_migration.js` from this directory before starting the creditors API. The migration creates the `creditors` table or adds the optional `tax_invoice_number` column to an existing table. It can be run again safely. Listing, adding, recording payments and deleting creditors require an Admin or Manager session.
+
+## Debtor follow-ups
+
+Run `node db/run_debtor_follow_ups_migration.js` before starting the updated debtors API. The migration creates the follow-up history table and can be run again safely. Admin and Manager sessions can add, edit, and delete follow-ups against a listed document. The API stores timestamps in UTC and the form uses Bangkok time.
+
 ## Shared floating notes
 
 Run `node db/run_shared_notes_migration.js` before starting the backend with this feature. The idempotent migration creates the notes, attachment metadata and file-cleanup tables and preserves existing records.
