@@ -36,7 +36,9 @@ import { optionalAuthenticate } from './middleware/authenticate.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const port = process.env.PORT || 3333;
+const isLocal = process.argv.includes('--local');
+const port = process.env.PORT || (isLocal ? 3334 : 3333);
+const host = isLocal ? '127.0.0.1' : undefined;
 const app = express();
 
 // Trust first proxy (needed for accurate IP in express-rate-limit)
@@ -114,7 +116,7 @@ startAuditRetentionJob();
 startSharedNoteFileCleanupJob();
 
 // --- Start Server ---
-app.listen(port, function () {
+app.listen(port, host, function () {
   console.log(`Server listening on port ${port}`);
   console.log(`Health check available at http://localhost:${port}/health-check`);
 });
