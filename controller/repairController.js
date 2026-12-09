@@ -1,6 +1,7 @@
 import database from "../service/database.js";
 import { makeAuditSnapshot } from '../service/auditEntityService.js';
-import { mergeRepairInput, repairFields, repairResponse, repairRevision } from '../service/repairRecord.js';
+import { getRepairDateInBangkok, mergeRepairInput, REPAIR_RETURNED_STATUS, repairFields, repairResponse, repairRevision } from '../service/repairRecord.js';
+import { findRepairWarranty, getRepairWarranty, normalizeRepairSerial, parseRepairDate } from '../service/repairWarranty.js';
 
 // Helper: แมปสถานะ -> คอลัมน์วันที่ในฐานข้อมูล
 function getStatusDateColumn(status) {
@@ -13,6 +14,7 @@ function getStatusDateColumn(status) {
         'ส่งซ่อมอยู่':     'statusDateRepairing',
         'ซ่อมเสร็จ':      'statusDateComplete',
         'ส่งมอบ':         'statusDateDelivered',
+        [REPAIR_RETURNED_STATUS]: 'statusDateDelivered',
     };
     const col = map[status] || null;
     return {
@@ -53,6 +55,7 @@ export async function getCaseInfo(req, res) {
             c.caseInstitution,
             c.brokenSymptom, 
             c.caseType, 
+            c.caseTypeDetail,
             c.caseStatus,
             c.datePickUp, 
             c.refSentRepairId,
@@ -60,6 +63,7 @@ export async function getCaseInfo(req, res) {
             c.caseBrand,
             c.caseModel,
             c.caseSN,
+            c.warrantySourceCaseId,
             c.caseDurableArticles,
             c.caseEquipment,
             c.repairDetails,
@@ -192,6 +196,7 @@ export async function getCaseInfo(req, res) {
 
 // API สำหรับดึงตัวเลือกมาใส่ Dropdown
 export async function getFilterOptions(req, res) {
+    const getStatuses = (rows) => [...new Set([...rows.map(row => row.caseStatus).filter(Boolean), REPAIR_RETURNED_STATUS])];
     try {
         // cache filter options for 5 minutes to reduce DB hits
         const cacheKey = 'repair:filterOptions';
@@ -202,14 +207,14 @@ export async function getFilterOptions(req, res) {
 
             const [statusRows] = await database.query('SELECT DISTINCT caseStatus FROM caseRepair');
             const [typeRows] = await database.query('SELECT DISTINCT caseType FROM caseRepair');
-            const data = { statuses: statusRows.map(r => r.caseStatus).filter(Boolean), types: typeRows.map(r => r.caseType).filter(Boolean) };
+            const data = { statuses: getStatuses(statusRows), types: typeRows.map(r => r.caseType).filter(Boolean) };
             cache.set(cacheKey, data, 300);
             return res.json({ message: 'success', data });
         } catch (e) {
             // fallback without cache
             const [statusRows] = await database.query('SELECT DISTINCT caseStatus FROM caseRepair');
             const [typeRows] = await database.query('SELECT DISTINCT caseType FROM caseRepair');
-            return res.json({ message: 'success', data: { statuses: statusRows.map(r => r.caseStatus).filter(Boolean), types: typeRows.map(r => r.caseType).filter(Boolean) } });
+            return res.json({ message: 'success', data: { statuses: getStatuses(statusRows), types: typeRows.map(r => r.caseType).filter(Boolean) } });
         }
     } catch (error) {
         res.status(500).json({ error: 'Database error' });
@@ -234,8 +239,75 @@ export async function getCaseDetail(req, res) {
     }
 }
 
+export async function checkRepairWarranty(req, res) {
+    res.set('Cache-Control', 'no-store');
+    const { caseSN, datePickUp, caseId } = req.body;
+    if (typeof caseSN !== 'string' || caseSN.length > 255 || (caseId != null && !validWarrantyReference(caseId)) ||
+        (datePickUp && !parseRepairDate(datePickUp))) {
+        return res.status(400).json({ message: 'error', detail: 'กรุณาตรวจสอบ S/N และวันที่รับเครื่อง' });
+    }
+    try {
+        let currentCase;
+        if (caseId) {
+            [[currentCase]] = await database.query('SELECT caseId, datePickUp, created_at FROM caseRepair WHERE caseId = ?', [caseId]);
+            if (!currentCase) return res.status(404).json({ message: 'error', detail: 'ไม่พบงานซ่อมนี้ในระบบ' });
+        }
+        const data = await findRepairWarranty(database, caseSN, datePickUp || currentCase?.datePickUp, currentCase);
+        return res.json({ message: 'success', data });
+    } catch (error) {
+        console.error('Repair warranty check failed:', error.code || error.name);
+        return res.status(500).json({ message: 'error', detail: 'ตรวจสอบประกันไม่สำเร็จ กรุณาลองใหม่' });
+    }
+}
+
+export async function getWarrantyRepairDraft(req, res) {
+    res.set('Cache-Control', 'no-store');
+    const { sourceCaseId, datePickUp } = req.body;
+    const receivedOn = datePickUp ? parseRepairDate(datePickUp) : getRepairDateInBangkok();
+    if (!sourceCaseId || !validWarrantyReference(sourceCaseId) || !receivedOn) {
+        return res.status(400).json({ message: 'error', detail: 'กรุณาตรวจสอบเลขงานอ้างอิงและวันที่รับเครื่อง' });
+    }
+
+    try {
+        const [rows] = await database.query('SELECT * FROM caseRepair WHERE caseId = ?', [sourceCaseId]);
+        const source = rows[0];
+        const warranty = getRepairWarranty(source, source?.caseSN, receivedOn);
+        if (!warranty) return warrantyUnavailable(res);
+
+        const draftFields = [
+            'cusFirstName', 'cusLastName', 'cusPhone', 'caseInstitution', 'caseType', 'caseTypeDetail',
+            'caseBrand', 'caseModel', 'caseSN', 'caseDurableArticles', 'caseEquipment',
+        ];
+        const data = Object.fromEntries(draftFields.map(field => [field, source[field] ?? '']));
+        return res.json({ message: 'success', data, warranty });
+    } catch (error) {
+        console.error('Warranty repair draft failed:', error.code || error.name);
+        return res.status(500).json({ message: 'error', detail: 'โหลดข้อมูลจากงานซ่อมเดิมไม่สำเร็จ กรุณาลองใหม่' });
+    }
+}
+
+function validWarrantyReference(value) {
+    return value === null || (typeof value === 'string' && value.trim().length > 0 && value.length <= 255);
+}
+
+async function checkWarrantySource(connection, sourceCaseId, values, currentCase) {
+    const [[source]] = await connection.query('SELECT * FROM caseRepair WHERE caseId = ? FOR UPDATE', [sourceCaseId]);
+    return getRepairWarranty(source, values.caseSN, parseRepairDate(values.datePickUp), currentCase);
+}
+
+function warrantyUnavailable(res) {
+    return res.status(409).json({ message: 'error', code: 'WARRANTY_UNAVAILABLE', detail: 'งานเดิมไม่อยู่ในประกันสำหรับ S/N และวันที่รับเครื่องนี้ กรุณาตรวจสอบอีกครั้ง' });
+}
+
 // 2. สร้างงานซ่อมใหม่ (Create)
 export async function createCase(req, res) {
+    let warrantySourceCaseId = req.body.warrantySourceCaseId ?? null;
+    if (!validWarrantyReference(warrantySourceCaseId)) {
+        return res.status(400).json({ message: 'error', detail: 'เลขงานซ่อมอ้างอิงไม่ถูกต้อง' });
+    }
+    if (warrantySourceCaseId && !req.user) {
+        return res.status(401).json({ message: 'error', detail: 'กรุณาเข้าสู่ระบบเพื่อออกใบรับซ่อมในประกัน' });
+    }
     let values;
     try { values = mergeRepairInput({ ...req.body, caseStatus: req.body.caseStatus || 'รับเครื่องแล้ว' }); }
     catch (error) { return res.status(400).json({ message: 'error', detail: error.message }); }
@@ -248,13 +320,21 @@ export async function createCase(req, res) {
         locked = Number(lock.acquired) === 1;
         if (!locked) return res.status(503).json({ message: 'error', detail: 'มีรายการกำลังบันทึก กรุณาลองใหม่อีกครั้ง' });
         await connection.beginTransaction();
+        if (warrantySourceCaseId) {
+            const warranty = await checkWarrantySource(connection, warrantySourceCaseId, values);
+            if (!warranty) {
+                await connection.rollback();
+                return warrantyUnavailable(res);
+            }
+            warrantySourceCaseId = warranty.sourceCaseId;
+        }
         const [lastRows] = await connection.query(`SELECT caseId FROM caseRepair WHERE caseId REGEXP ?
             ORDER BY CAST(SUBSTRING_INDEX(caseId, '-', -1) AS UNSIGNED) DESC LIMIT 1`, [`^${prefix}-[0-9]+$`]);
         const next = lastRows.length ? Number(lastRows[0].caseId.split('-')[1]) + 1 : 1;
         const caseId = `${prefix}-${String(next).padStart(3, '0')}`;
         const dates = getStatusDateColumn(values.caseStatus);
-        await connection.query(`INSERT INTO caseRepair (caseId, ${repairFields.join(', ')}, created_at, updated_at${dates.sqlColumn})
-            VALUES (${Array(repairFields.length + 1).fill('?').join(', ')}, NOW(), NOW()${dates.sqlValue})`, [caseId, ...repairFields.map(field => values[field])]);
+        await connection.query(`INSERT INTO caseRepair (caseId, ${repairFields.join(', ')}, warrantySourceCaseId, created_at, updated_at${dates.sqlColumn})
+            VALUES (${Array(repairFields.length + 2).fill('?').join(', ')}, NOW(), NOW()${dates.sqlValue})`, [caseId, ...repairFields.map(field => values[field]), warrantySourceCaseId]);
         const [[saved]] = await connection.query('SELECT * FROM caseRepair WHERE caseId = ?', [caseId]);
         await connection.commit();
         res.locals.auditSnapshots = { after: makeAuditSnapshot('caseRepair', saved) };
@@ -273,6 +353,10 @@ export async function createCase(req, res) {
 export async function updateCase(req, res) {
     const { caseId, expected_revision } = req.body;
     if (typeof caseId !== 'string' || !caseId.trim()) return res.status(400).json({ message: 'error', detail: 'ไม่พบเลขงานซ่อม กรุณาโหลดรายการใหม่' });
+    const requestedSource = req.body.warrantySourceCaseId;
+    if (requestedSource !== undefined && !validWarrantyReference(requestedSource)) {
+        return res.status(400).json({ message: 'error', detail: 'เลขงานซ่อมอ้างอิงไม่ถูกต้อง' });
+    }
     let connection;
     try {
         connection = await database.pool.getConnection(); await connection.beginTransaction();
@@ -281,11 +365,31 @@ export async function updateCase(req, res) {
             await connection.rollback();
             return res.status(rows.length ? 409 : 404).json({ message: 'error', detail: rows.length ? 'มีผู้อื่นแก้ไขงานนี้แล้ว กรุณาโหลดข้อมูลล่าสุดก่อนบันทึก ข้อมูลที่กรอกยังไม่ได้ถูกเขียนทับ' : 'ไม่พบงานซ่อมนี้ในระบบ ข้อมูลยังไม่ได้บันทึก' });
         }
+        const current = rows[0];
+        const savedSource = current.warrantySourceCaseId || null;
+        let warrantySourceCaseId = requestedSource === undefined ? savedSource : requestedSource;
+        const warrantyChanged = savedSource !== warrantySourceCaseId;
+        if (warrantyChanged && !req.user) {
+            await connection.rollback();
+            return res.status(401).json({ message: 'error', detail: 'กรุณาเข้าสู่ระบบเพื่อเปลี่ยนประเภทใบรับซ่อม' });
+        }
+
         let values;
-        try { values = mergeRepairInput(req.body, rows[0]); }
+        try { values = mergeRepairInput(req.body, current); }
         catch (error) { await connection.rollback(); return res.status(400).json({ message: 'error', detail: error.message }); }
-        const dates = rows[0].caseStatus !== values.caseStatus ? getStatusDateColumn(values.caseStatus).sqlUpdate : '';
-        await connection.query(`UPDATE caseRepair SET ${repairFields.map(field => `${field}=?`).join(', ')}, updated_at=NOW()${dates} WHERE caseId=?`, [...repairFields.map(field => values[field]), caseId]);
+        const eligibilityChanged = normalizeRepairSerial(current.caseSN) !== normalizeRepairSerial(values.caseSN) ||
+            parseRepairDate(current.datePickUp) !== parseRepairDate(values.datePickUp);
+        if (warrantySourceCaseId && (warrantyChanged || eligibilityChanged)) {
+            const warranty = await checkWarrantySource(connection, warrantySourceCaseId, values, current);
+            if (!warranty) {
+                await connection.rollback();
+                return warrantyUnavailable(res);
+            }
+            warrantySourceCaseId = warranty.sourceCaseId;
+        }
+        const dates = current.caseStatus !== values.caseStatus ? getStatusDateColumn(values.caseStatus).sqlUpdate : '';
+        await connection.query(`UPDATE caseRepair SET ${repairFields.map(field => `${field}=?`).join(', ')}, warrantySourceCaseId=?, updated_at=NOW()${dates} WHERE caseId=?`,
+            [...repairFields.map(field => values[field]), warrantySourceCaseId, caseId]);
         const [[saved]] = await connection.query('SELECT * FROM caseRepair WHERE caseId = ?', [caseId]);
         await connection.commit();
         res.locals.auditSnapshots = { before: makeAuditSnapshot('caseRepair', rows[0]), after: makeAuditSnapshot('caseRepair', saved) };
@@ -334,12 +438,7 @@ export async function updateCaseStatus(req, res) {
             const col = getStatusDateColumn(caseStatus);
             let statusDateSql = col.sqlUpdate;
 
-            const now = new Date();
-            const bangkokTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Bangkok' }));
-            const yyyy = bangkokTime.getFullYear();
-            const mm = String(bangkokTime.getMonth() + 1).padStart(2, '0');
-            const dd = String(bangkokTime.getDate()).padStart(2, '0');
-            const todayFormatted = `${yyyy}-${mm}-${dd}`;
+            const todayFormatted = getRepairDateInBangkok();
 
             let extraFieldsSql = '';
             let extraParams = [];
@@ -354,6 +453,10 @@ export async function updateCaseStatus(req, res) {
                     extraParams.push(todayFormatted);
                 }
                 extraFieldsSql += `, dateDelivered = ?`;
+                extraParams.push(todayFormatted);
+            }
+            if (caseStatus === REPAIR_RETURNED_STATUS) {
+                extraFieldsSql += `, dateDelivered = COALESCE(NULLIF(dateDelivered, ''), ?)`;
                 extraParams.push(todayFormatted);
             }
 
@@ -412,7 +515,7 @@ export async function getTrackingByPhone(req, res) {
         const [rows] = await database.query(sql, [`%${cleanPhone}%`]);
 
         // ปรับ Map Status ให้ตรงกับ 6 สเต็ปในหน้า UI ของลูกค้า
-        // 0=รอรับเครื่อง, 1=รับเครื่องแล้ว, 2=รออะไหล่, 3=กำลังซ่อม/ส่งซ่อมอยู่, 4=ซ่อมเสร็จ, 5=ส่งมอบ, -1=ยกเลิก
+        // 0=รอรับเครื่อง, 1=รับเครื่องแล้ว, 2=รออะไหล่, 3=กำลังซ่อม/ส่งซ่อมอยู่, 4=ซ่อมเสร็จ, 5=ส่งมอบ/คืนเครื่อง, -1=ยกเลิก
         const statusMap = (status) => {
             if (!status) return 0;
             if (status === 'รอรับเครื่อง') return 0;
@@ -420,7 +523,7 @@ export async function getTrackingByPhone(req, res) {
             if (status.includes('รออะไหล่') || status.includes('รอสินค้า')) return 2;
             if (status.includes('กำลังซ่อม') || status.includes('ส่งซ่อม')) return 3;
             if (status.includes('ซ่อมเสร็จ')) return 4;
-            if (status.includes('ส่งมอบ')) return 5;
+            if (status.includes('ส่งมอบ') || status === REPAIR_RETURNED_STATUS) return 5;
             if (status === 'ยกเลิก') return -1;
             return 0; // Default
         };

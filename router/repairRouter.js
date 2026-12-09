@@ -1,7 +1,7 @@
 import express from "express";
 import * as repairController from '../controller/repairController.js';
 import { auditEvent } from '../middleware/auditTrail.js';
-import { optionalAuthenticate } from '../middleware/authenticate.js';
+import { authenticate, optionalAuthenticate } from '../middleware/authenticate.js';
 
 const router = express.Router();
 
@@ -9,6 +9,8 @@ router.use(optionalAuthenticate);
 
 router.get('/get-case-info', repairController.getCaseInfo);
 router.get('/get-filter-options', repairController.getFilterOptions);
+router.post('/repair-warranty/check', authenticate, repairController.checkRepairWarranty);
+router.post('/repair-warranty/prefill', authenticate, repairController.getWarrantyRepairDraft);
 
 router.get('/get-case-detail/:id', repairController.getCaseDetail); // สำหรับดึงข้อมูลแก้ไข
 router.post('/create-case', auditEvent({
@@ -18,10 +20,11 @@ router.post('/create-case', auditEvent({
 	failAction: 'CASE_CREATED',
 	failSeverity: 'warning',
 	entityIdResolver: ({ responseBody }) => responseBody?.caseId || null,
-	detailBuilder: ({ req, responseBody }) => ({
+	detailBuilder: ({ req, responseBody, success }) => ({
 		caseId: responseBody?.caseId || null,
 		caseType: req.body?.caseType || null,
 		caseStatus: req.body?.caseStatus || null,
+		warrantySourceCaseId: success ? responseBody?.data?.warrantySourceCaseId || null : null,
 	}),
 }), repairController.createCase);           // สำหรับสร้างใหม่
 router.post('/update-case', auditEvent({

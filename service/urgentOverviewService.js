@@ -1,4 +1,5 @@
 import database from './database.js';
+import { REPAIR_RETURNED_STATUS } from './repairRecord.js';
 
 const BANGKOK_TIMEZONE = 'Asia/Bangkok';
 
@@ -111,7 +112,7 @@ function hasDateValue(value) {
 function isClosedRepair(row) {
     const status = String(row.caseStatus || '').toLowerCase();
     if (hasDateValue(row.dateDelivered)) return true;
-    return status.includes('ส่งมอบ') || status.includes('ปิด') || status.includes('ยกเลิก');
+    return status === REPAIR_RETURNED_STATUS || status.includes('ส่งมอบ') || status.includes('ปิด') || status.includes('ยกเลิก');
 }
 
 function isClosedSentRepair(row) {

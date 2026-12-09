@@ -1,5 +1,15 @@
 # Datacom_BE
 
+## Other repair device types
+
+Run `node db/run_repair_device_type_detail_migration.js` before starting the updated repair API. This adds the optional description column for repairs in the Other device category.
+
+## Repair warranty
+
+Run `node db/run_repair_warranty_migration.js` from this directory before starting the updated repair API. The migration adds a nullable reference to the prior repair and can be run again safely.
+
+Warranty checks match the full serial number without regard to case or surrounding spaces. A completed repair is covered for three calendar months from delivery, or from completion when delivery is missing. The expiry date is inclusive. Warranty intakes retain the original repair reference and do not start a new three-month period.
+
 ## Creditors
 
 Run `node db/run_creditors_migration.js` from this directory before starting the creditors API. The migration creates the `creditors` table or adds the optional `tax_invoice_number` column to an existing table. It can be run again safely. Listing, adding, recording payments and deleting creditors require an Admin or Manager session.

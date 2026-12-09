@@ -19,7 +19,7 @@ const definitions = {
     },
     caseRepair: {
         table: 'caseRepair', key: 'caseId', name: 'customer_name', status: 'caseStatus',
-        fields: { caseStatus: 'สถานะงานซ่อม', customer_name: 'ลูกค้า', caseInstitution: 'หน่วยงาน', caseType: 'ประเภทงาน', caseBrand: 'ยี่ห้อ', caseModel: 'รุ่น', caseSN: 'หมายเลขเครื่อง', repairCost: 'ต้นทุนซ่อม', repairPrice: 'ราคาซ่อม', staffName: 'ผู้รับผิดชอบ', datePickUp: 'วันนัดรับ', dateComplete: 'วันซ่อมเสร็จ', dateDelivered: 'วันส่งมอบ', refSentRepairId: 'เลขงานส่งซ่อม' },
+        fields: { caseStatus: 'สถานะงานซ่อม', customer_name: 'ลูกค้า', caseInstitution: 'หน่วยงาน', caseType: 'ประเภทงาน', caseTypeDetail: 'ประเภทอุปกรณ์อื่นๆ', caseBrand: 'ยี่ห้อ', caseModel: 'รุ่น', caseSN: 'หมายเลขเครื่อง', repairCost: 'ต้นทุนซ่อม', repairPrice: 'ราคาซ่อม', staffName: 'ผู้รับผิดชอบ', datePickUp: 'วันนัดรับ', dateComplete: 'วันซ่อมเสร็จ', dateDelivered: 'วันส่งมอบ', refSentRepairId: 'เลขงานส่งซ่อม', warrantySourceCaseId: 'เลขงานอ้างอิงประกัน' },
         groups: { 'รายละเอียดงานซ่อม': ['brokenSymptom', 'repairDetails', 'caseEquipment', 'caseDurableArticles', 'dateBeforePicUp'], 'ข้อมูลติดต่อ': ['cusPhone'] },
     },
     caseSentRepair: {

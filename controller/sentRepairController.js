@@ -1,4 +1,5 @@
 import database from "../service/database.js";
+import { REPAIR_RETURNED_STATUS } from '../service/repairRecord.js';
 
 
 // ------------------------------------------------------------------
@@ -139,8 +140,9 @@ export async function updateSentRepair(req, res) {
         
         // Auto-sync status back to the main CaseRepair
         if (dateOfReceived && dateOfReceived !== '' && dateOfReceived !== 'null') {
-             const updateCaseSql = `UPDATE caseRepair SET caseStatus = 'ซ่อมเสร็จ', dateComplete = ? WHERE refSentRepairId COLLATE utf8mb4_unicode_ci = ?`;
-             const [result] = await database.query(updateCaseSql, [dateOfReceived, caseSId]);
+             const updateCaseSql = `UPDATE caseRepair SET caseStatus = 'ซ่อมเสร็จ', dateComplete = ?
+                 WHERE refSentRepairId COLLATE utf8mb4_unicode_ci = ? AND NOT (caseStatus <=> ?)`;
+             const [result] = await database.query(updateCaseSql, [dateOfReceived, caseSId, REPAIR_RETURNED_STATUS]);
              console.log(`Auto-Sync CaseRepair Result for ${caseSId}:`, result.affectedRows, "rows affected.");
         }
         
