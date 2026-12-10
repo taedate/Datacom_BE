@@ -186,7 +186,7 @@ export async function getPriceHistory(req, res) {
             FROM document_items di
             JOIN document_sections ds ON ds.id = di.section_id
             JOIN documents d ON d.id = ds.document_id
-            WHERE d.is_borrow = 0
+            WHERE d.is_borrow = 0 AND ds.is_view_only = 0
         `;
 
         let countSql = `
@@ -194,7 +194,7 @@ export async function getPriceHistory(req, res) {
             FROM document_items di
             JOIN document_sections ds ON ds.id = di.section_id
             JOIN documents d ON d.id = ds.document_id
-            WHERE d.is_borrow = 0
+            WHERE d.is_borrow = 0 AND ds.is_view_only = 0
         `;
 
         let params = [];
@@ -337,7 +337,7 @@ export async function getAllQuotations(req, res) {
                     SELECT SUM(di.quantity * di.unit_price)
                     FROM document_sections ds
                     JOIN document_items di ON di.section_id = ds.id
-                    WHERE ds.document_id = d.id
+                    WHERE ds.document_id = d.id AND ds.is_view_only = 0
                 ), 0) as total
             FROM documents d 
             WHERE 1=1
@@ -606,11 +606,12 @@ export async function createQuotation(req, res) {
             const sectionsValues = data.productSections.map((section, index) => [
                 systemId,
                 section.section_name,
-                index + 1
+                index + 1,
+                Number(!isBorrow && Number(section.is_view_only) === 1)
             ]);
 
             const [secResult] = await conn.query(
-                `INSERT INTO document_sections (document_id, section_name, sort_order) VALUES ?`,
+                `INSERT INTO document_sections (document_id, section_name, sort_order, is_view_only) VALUES ?`,
                 [sectionsValues]
             );
 
@@ -747,11 +748,12 @@ export async function updateQuotation(req, res) {
             const sectionsValues = data.productSections.map((section, index) => [
                 id,
                 section.section_name,
-                index + 1
+                index + 1,
+                Number(!Number(isBorrowValue) && Number(section.is_view_only) === 1)
             ]);
 
             const [secResult] = await conn.query(
-                `INSERT INTO document_sections (document_id, section_name, sort_order) VALUES ?`,
+                `INSERT INTO document_sections (document_id, section_name, sort_order, is_view_only) VALUES ?`,
                 [sectionsValues]
             );
 
@@ -991,8 +993,8 @@ export async function moveBorrowToQuotation(req, res) {
         const [sections] = await conn.query(`SELECT * FROM document_sections WHERE document_id = ? ORDER BY sort_order`, [id]);
         for (const sec of sections) {
             const [secRes] = await conn.query(
-                `INSERT INTO document_sections (document_id, section_name, sort_order) VALUES (?, ?, ?)`,
-                [newSystemId, sec.section_name, sec.sort_order]
+                `INSERT INTO document_sections (document_id, section_name, sort_order, is_view_only) VALUES (?, ?, ?, ?)`,
+                [newSystemId, sec.section_name, sec.sort_order, sec.is_view_only]
             );
             const newSecId = secRes.insertId;
 
@@ -1103,7 +1105,7 @@ export async function updateQuotationStatus(req, res) {
                     `SELECT di.description, di.quantity, di.unit 
                      FROM document_items di
                      JOIN document_sections ds ON di.section_id = ds.id
-                     WHERE ds.document_id = ?
+                     WHERE ds.document_id = ? AND ds.is_view_only = 0
                      ORDER BY ds.sort_order, di.sort_order`,
                     [id]
                 );
@@ -1218,12 +1220,12 @@ export async function getDeliveryNotesSummary(req, res) {
                 d.created_at,
                 (SELECT GROUP_CONCAT(ds.section_name SEPARATOR ', ') 
                  FROM document_sections ds 
-                 WHERE ds.document_id = d.id) as section_names,
+                 WHERE ds.document_id = d.id AND ds.is_view_only = 0) as section_names,
                 COALESCE((
                     SELECT SUM(di.quantity * di.unit_price)
                     FROM document_sections ds
                     JOIN document_items di ON di.section_id = ds.id
-                    WHERE ds.document_id = d.id
+                    WHERE ds.document_id = d.id AND ds.is_view_only = 0
                 ), 0) as total
             FROM documents d
             WHERE d.is_borrow = 0

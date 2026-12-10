@@ -49,7 +49,7 @@ const debtorFields = `d.id,
     NULLIF(TRIM(d.quotation_id), '') AS quotationNumber,
     COALESCE(NULLIF(TRIM(d.item_group_name), ''), (
         SELECT GROUP_CONCAT(NULLIF(TRIM(ds.section_name), '') ORDER BY ds.sort_order, ds.id SEPARATOR ', ')
-        FROM document_sections ds WHERE ds.document_id = d.id
+        FROM document_sections ds WHERE ds.document_id = d.id AND ds.is_view_only = 0
     )) AS workName,
     DATE_FORMAT(CASE
         WHEN d.is_borrow = 0 AND d.delivery_date >= '1900-01-01' THEN d.delivery_date
@@ -60,7 +60,7 @@ const debtorFields = `d.id,
     COALESCE((
         SELECT ROUND(SUM(di.quantity * di.unit_price), 2)
         FROM document_sections ds JOIN document_items di ON di.section_id = ds.id
-        WHERE ds.document_id = d.id AND COALESCE(di.is_desc_only, 0) = 0
+        WHERE ds.document_id = d.id AND ds.is_view_only = 0 AND COALESCE(di.is_desc_only, 0) = 0
     ), 0) AS amount`;
 
 function parseDebtorPage(query) {

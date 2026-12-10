@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS document_sections (
     document_id VARCHAR(50) NOT NULL, -- FK เชื่อมไปที่ documents.id
     section_name VARCHAR(255) NOT NULL, -- ชื่อกลุ่ม เช่น "งานติดตั้ง", "อุปกรณ์"
     sort_order INT DEFAULT 0, -- เอาไว้เรียงลำดับกลุ่ม 1, 2, 3
+    is_view_only TINYINT(1) NOT NULL DEFAULT 0,
     FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 );
 

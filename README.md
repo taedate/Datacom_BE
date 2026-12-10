@@ -36,6 +36,10 @@ Before deploying the item group name feature, run `node db/run_item_group_name_m
 
 The quotation API accepts an optional `item_group_name` (up to 255 characters). Omitting it during an update preserves its saved value; sending an empty string or `null` clears it and restores the existing automatic naming behavior.
 
+## View-only quotation pages
+
+Before deploying the updated API, run `node db/run_section_view_only_migration.js` from this directory. Existing pages remain included in document totals. The quotation detail API stores `productSections[].is_view_only` with the section and excludes view-only pages from document totals.
+
 ## LINE Chatbot (Integrated)
 
 This project now includes LINE webhook chatbot endpoints in the same Node/Express app.

@@ -14,6 +14,7 @@ function audit(operation) {
     return auditEvent({
         module: 'shared_note', entityType: 'shared_note',
         successAction: `SHARED_NOTE_${operation}`, failSeverity: 'warning',
+        usesTransactionSnapshots: true,
         entityIdResolver: ({ req, responseBody }) => req.params?.id || responseBody?.id || null,
     });
 }

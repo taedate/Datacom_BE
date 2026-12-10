@@ -27,27 +27,32 @@ export function auditEvent(config) {
         let before = null;
         let relatedBefore = [];
         let captureWarning = null;
-        try {
-            const id = await resolveAuditId(config, req);
-            before = await readAuditSnapshot(config.entityType, id);
-            relatedBefore = await readRelatedAuditSnapshots(config, req, before);
-        } catch (error) {
-            captureWarning = 'อ่านข้อมูลก่อนเปลี่ยนแปลงไม่สำเร็จ';
-            console.error('Audit snapshot failed:', error.message);
+        if (!config.usesTransactionSnapshots) {
+            try {
+                const id = await resolveAuditId(config, req);
+                before = await readAuditSnapshot(config.entityType, id);
+                relatedBefore = await readRelatedAuditSnapshots(config, req, before);
+            } catch (error) {
+                captureWarning = 'อ่านข้อมูลก่อนเปลี่ยนแปลงไม่สำเร็จ';
+                console.error('Audit snapshot failed:', error.message);
+            }
         }
 
-        async function recordEvent(responseBody) {
+        async function captureAuditEvent(responseBody) {
             const success = res.statusCode < 400;
             let action = success ? config.successAction : (config.failAction || config.successAction);
             if (!action || (success && action === 'INVITE_VALIDATED')) return;
             const entityId = await resolveAuditId(config, req, responseBody) ?? before?.entityId;
             // Controllers with transactions provide snapshots taken under their row lock.
-            before = res.locals.auditSnapshots?.before ?? before;
+            const snapshots = res.locals.auditSnapshots;
+            if (snapshots && Object.hasOwn(snapshots, 'before')) before = snapshots.before;
             let after = null;
             const related = [];
             if (success) {
                 try {
-                    after = res.locals.auditSnapshots?.after ?? await readAuditSnapshot(config.entityType, entityId);
+                    after = snapshots && Object.hasOwn(snapshots, 'after')
+                        ? snapshots.after
+                        : await readAuditSnapshot(config.entityType, entityId);
                     for (const previous of relatedBefore) {
                         const current = await readAuditSnapshot(previous.entityType, previous.entityId);
                         const changes = auditChanges(previous, current);
@@ -99,7 +104,7 @@ export function auditEvent(config) {
                 : {};
             // Failure details describe an attempted action, never a completed change.
             if (!success && req.body?.current_status) detail.attempted_status = req.body.current_status;
-            const payload = {
+            return {
                 ...requestAudit,
                 performedBy: requestAudit.performedBy || (success && config.module === 'auth' ? responseBody?.payload?.userId || responseBody?.userId : null),
                 action,
@@ -110,18 +115,32 @@ export function auditEvent(config) {
                 severity,
                 detail: { ...dynamicDetail, ...detail },
             };
-            await writeAuditLog(payload);
         }
 
         res.json = (body) => {
             res.json = originalJson;
             req.__auditLogged = true;
-            // Finish the logging attempt before returning the response.
-            res.locals.auditPromise = recordEvent(body).catch((error) => {
-                console.error('writeAuditLog error:', error.message);
-            }).finally(() => {
-                originalJson(body);
+            const captured = captureAuditEvent(body).catch((error) => {
+                console.error('Audit event capture failed:', error.message);
             });
+            const auditPromise = captured.then((event) => event && writeAuditLog(event)).catch((error) => {
+                console.error('writeAuditLog error:', error.message);
+            });
+
+            const success = res.statusCode < 400;
+            const hasSavedSnapshot = res.locals.auditSnapshots && Object.hasOwn(res.locals.auditSnapshots, 'after');
+            const needsRelatedSnapshots = relatedBefore.length > 0 || (body?.new_id && config.successAction === 'BORROW_CONVERTED_TO_QUOTATION');
+            if (success && hasSavedSnapshot && !needsRelatedSnapshots) {
+                res.locals.auditPromise = auditPromise;
+                return originalJson(body);
+            }
+
+            // Capture the saved version before the next edit can start, then finish the audit write separately.
+            const responseReady = success ? captured : auditPromise;
+            const responsePromise = responseReady.then(() => originalJson(body)).catch((error) => {
+                console.error('Sending audited response failed:', error.message);
+            });
+            res.locals.auditPromise = Promise.all([auditPromise, responsePromise]);
             return res;
         };
         next();

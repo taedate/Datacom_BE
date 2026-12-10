@@ -42,7 +42,7 @@ async function setup(initial = [{ id: 'QT-1410', current_status: 'DELIVERY_NOTE'
             }
             if (query.startsWith('INSERT INTO document_sections')) {
                 const insertId = 200;
-                state.sections.push(...params[0].map(([document_id, section_name, sort_order], index) => ({ id: insertId + index, document_id, section_name, sort_order })));
+                state.sections.push(...params[0].map(([document_id, section_name, sort_order, is_view_only], index) => ({ id: insertId + index, document_id, section_name, sort_order, is_view_only })));
                 return [{ insertId }];
             }
             if (query.startsWith('DELETE FROM document_sections')) { state.sections = state.sections.filter(section => section.document_id !== params[0]); return [{ affectedRows: 0 }]; }
@@ -258,6 +258,34 @@ test('document reads return the optional name while preserving the legacy sectio
     const detail = await request('getQuotationById');
     assert.equal(detail.body.item_group_name, 'ชื่อรวม');
     assert.equal(detail.body.productSections[0].section_name, 'หน้าเดิม');
+});
+
+test('quotations persist view-only pages, use the default for older payloads, and can restore a page', async () => {
+    const { request } = await setup([]);
+    const productSections = [{ section_name: 'อุปกรณ์', items: [] }, { section_name: 'ราคาอ้างอิง', is_view_only: true, items: [] }];
+    const created = await request('createQuotation', { productSections });
+    assert.equal(created.statusCode, 201);
+    const id = created.body.id;
+
+    const detail = await request('getQuotationById', undefined, id);
+    assert.equal(detail.body.productSections[0].is_view_only, 0);
+    assert.equal(detail.body.productSections[1].is_view_only, 1);
+
+    const updated = await request('updateQuotation', { productSections: [{ ...productSections[1], is_view_only: false }, { ...productSections[0], is_view_only: true }] }, id);
+    assert.equal(updated.statusCode, 200);
+    const reread = await request('getQuotationById', undefined, id);
+    assert.deepEqual(Array.from(reread.body.productSections, section => [section.section_name, section.is_view_only]), [['ราคาอ้างอิง', 0], ['อุปกรณ์', 1]]);
+});
+
+test('the quotation list and delivery summary sum only pages included in the document', async () => {
+    const { state, request } = await setup([]);
+    assert.equal((await request('getAllQuotations')).statusCode, 200);
+    assert.equal((await request('getDeliveryNotesSummary')).statusCode, 200);
+    const totalQueries = state.queries.filter(sql => sql.includes('SUM(di.quantity * di.unit_price)'));
+    assert.equal(totalQueries.length, 2);
+    for (const sql of totalQueries) {
+        assert.match(sql, /SUM\(di\.quantity \* di\.unit_price\).*?WHERE ds\.document_id = d\.id AND ds\.is_view_only = 0/);
+    }
 });
 
 for (const handler of ['updateQuotation', 'updateQuotationStatus']) {

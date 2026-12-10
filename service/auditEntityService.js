@@ -80,10 +80,12 @@ export function makeAuditSnapshot(entityType, row, items) {
     const fields = Object.fromEntries(Object.keys(definition.fields).map(key => [key, normalize(record[key], key)]));
     const groups = Object.fromEntries(Object.entries(definition.groups || {}).map(([label, keys]) => [label, signature(keys.map(key => normalize(record[key], key)))]));
     if (items) {
-        const normalizedItems = items.map(item => [item.section_name || '', item.description || '', normalize(item.quantity, 'quantity'), item.unit || '', normalize(item.unit_price, 'price_'), Number(item.is_sub_item || 0), Number(item.is_desc_only || 0), item.order_source || '']);
+        const normalizedItems = items.map(item => [item.section_name || '', item.description || '', normalize(item.quantity, 'quantity'), item.unit || '', normalize(item.unit_price, 'price_'), Number(item.is_sub_item || 0), Number(item.is_desc_only || 0), item.order_source || '', Number(item.is_view_only || 0)]);
         groups['รายการสินค้า'] = signature(normalizedItems);
         fields.item_count = items.filter(item => !Object.hasOwn(item, 'item_id') || item.item_id !== null).length;
-        fields.total = Math.round(items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unit_price || 0), 0) * 100) / 100;
+        fields.total = Math.round(items
+            .filter(item => Number(item.is_view_only) !== 1)
+            .reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unit_price || 0), 0) * 100) / 100;
     }
     return { entityType, entityId: String(row[definition.key]), name: normalize(record[definition.name]), fields, groups };
 }
@@ -95,7 +97,7 @@ export async function readAuditSnapshot(entityType, id, connection = database) {
     if (!rows.length) return null;
     let items;
     if (entityType === 'quotation') {
-        [items] = await connection.query(`SELECT di.id AS item_id, ds.section_name, di.description, di.quantity, di.unit, di.unit_price, di.is_sub_item, di.is_desc_only, di.order_source
+        [items] = await connection.query(`SELECT di.id AS item_id, ds.section_name, ds.is_view_only, di.description, di.quantity, di.unit, di.unit_price, di.is_sub_item, di.is_desc_only, di.order_source
             FROM document_sections ds LEFT JOIN document_items di ON di.section_id = ds.id
             WHERE ds.document_id = ? ORDER BY ds.sort_order, di.sort_order`, [id]);
     } else if (entityType === 'template') {

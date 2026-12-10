@@ -18,6 +18,7 @@ router.post('/create-case', auditEvent({
 	entityType: 'caseRepair',
 	successAction: 'CASE_CREATED',
 	failAction: 'CASE_CREATED',
+	usesTransactionSnapshots: true,
 	failSeverity: 'warning',
 	entityIdResolver: ({ responseBody }) => responseBody?.caseId || null,
 	detailBuilder: ({ req, responseBody, success }) => ({
@@ -32,6 +33,7 @@ router.post('/update-case', auditEvent({
 	entityType: 'caseRepair',
 	successAction: 'CASE_UPDATED',
 	failAction: 'CASE_UPDATED',
+	usesTransactionSnapshots: true,
 	failSeverity: 'warning',
 	entityIdResolver: ({ req }) => req.body?.caseId || null,
 	detailBuilder: ({ req }) => ({

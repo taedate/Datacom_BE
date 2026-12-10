@@ -50,6 +50,7 @@ router.post('/quotation/move-borrow-to-quotation/:id', auditEvent({
     entityType: 'quotation',
     successAction: 'BORROW_CONVERTED_TO_QUOTATION',
     failAction: 'BORROW_CONVERTED_TO_QUOTATION',
+    usesTransactionSnapshots: true,
     failSeverity: 'warning',
     entityIdResolver: ({ req }) => req.params?.id || null,
 }), moveBorrowToQuotation);
@@ -59,6 +60,7 @@ router.post('/quotation', auditEvent({
     entityType: 'quotation',
     successAction: 'QUOTATION_CREATED',
     failAction: 'QUOTATION_CREATED',
+    usesTransactionSnapshots: true,
     failSeverity: 'warning',
     entityIdResolver: ({ responseBody }) => responseBody?.id || null,
 }), createQuotation);
@@ -67,6 +69,7 @@ router.put('/quotation/:id', auditEvent({
     entityType: 'quotation',
     successAction: 'QUOTATION_UPDATED',
     failAction: 'QUOTATION_UPDATED',
+    usesTransactionSnapshots: true,
     failSeverity: 'warning',
     entityIdResolver: ({ req }) => req.params?.id || null,
     detailBuilder: quotationChangeDetail,
@@ -76,6 +79,7 @@ router.put('/quotation/:id/status', auditEvent({
     entityType: 'quotation',
     successAction: 'QUOTATION_STATUS_UPDATED',
     failAction: 'QUOTATION_STATUS_UPDATED',
+    usesTransactionSnapshots: true,
     failSeverity: 'warning',
     entityIdResolver: ({ req }) => req.params?.id || null,
     detailBuilder: quotationChangeDetail,

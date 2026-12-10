@@ -5,12 +5,15 @@ import vm from 'node:vm';
 import * as crypto from 'node:crypto';
 import { AUDIT_ACTIONS, AUDIT_MODULES, AUDIT_ENTITY_TYPES } from '../service/auditLogCatalog.js';
 
-async function setup(records = {}) {
+async function setup(records = {}, beforeAuditWrite) {
     const logs = [];
+    const queries = [];
     const tables = structuredClone(records);
     const database = { async query(sql, params = []) {
+        queries.push(sql);
         if (sql.includes('information_schema.COLUMNS')) return [[...['performedBy', 'action', 'module', 'entityType', 'entityId', 'status', 'severity', 'detail', 'createdAt'].map(COLUMN_NAME => ({ COLUMN_NAME }))]];
         if (sql.startsWith('INSERT INTO audit_logs')) {
+            if (beforeAuditWrite) await beforeAuditWrite();
             const fields = sql.match(/audit_logs \((.*?)\)/)[1].split(', ');
             const log = Object.fromEntries(fields.map((field, index) => [field, params[index]]));
             log.detail = JSON.parse(log.detail);
@@ -38,15 +41,18 @@ async function setup(records = {}) {
     const module = await load(new URL('../middleware/auditTrail.js', import.meta.url));
     await module.link((specifier, parent) => specifier === 'node:crypto' ? cryptoModule : specifier.endsWith('/database.js') ? dbModule : load(new URL(specifier, parent.identifier)));
     await module.evaluate();
-    async function run(config, mutate, { body = {}, response = { message: 'success' }, status = 200, id = 'QT-1410', url = '/quotation/QT-1410', method = 'PUT' } = {}) {
+    async function run(config, mutate, { body = {}, response = { message: 'success' }, status = 200, id = 'QT-1410', url = '/quotation/QT-1410', method = 'PUT', waitForAudit = true } = {}) {
         const req = { params: { id }, body, method, originalUrl: url, headers: {}, user: { userId: 7, userName: 'พนักงานทดสอบ' } };
-        const res = { statusCode: status, locals: {}, json(value) { this.body = value; return this; } };
+        let markResponseSent;
+        const responseSent = new Promise(resolve => { markResponseSent = resolve; });
+        const res = { statusCode: status, locals: {}, json(value) { this.body = value; markResponseSent(); return this; } };
         await module.namespace.auditEvent({ module: 'quotation', entityType: 'quotation', successAction: 'QUOTATION_UPDATED', entityIdResolver: ({ req, responseBody }) => req.params.id || responseBody?.id, ...config })(req, res, () => { mutate?.(tables, res); res.json(response); });
-        await res.locals.auditPromise;
+        if (waitForAudit) await res.locals.auditPromise;
+        await responseSent;
         assert.equal(res.body, response);
         return { req, res };
     }
-    return { logs, tables, run };
+    return { logs, queries, tables, run };
 }
 
 const delivery = { id: 'QT-1410', current_status: 'DELIVERY_NOTE', delivery_note_no: 'IV6911085', quotation_id: 'DATA69-1101/2026', is_borrow: 0, customer_name: 'ลูกค้าทดสอบ' };
@@ -92,6 +98,49 @@ test('transaction snapshots take precedence over reads made before the row lock'
     assert.equal(logs[0].detail.after.current_status, 'DELIVERY_NOTE');
 });
 
+test('a committed quotation responds while the audit write is still pending', async () => {
+    let allowAuditWrite;
+    const delayedWrite = new Promise(resolve => { allowAuditWrite = resolve; });
+    const { logs, run } = await setup({ documents: [{ ...delivery }] }, () => delayedWrite);
+    const { res } = await run({ usesTransactionSnapshots: true }, (_, response) => {
+        const before = { entityType: 'quotation', entityId: delivery.id, name: delivery.customer_name, fields: { current_status: 'QUOTATION' }, groups: {} };
+        const after = { ...before, fields: { current_status: 'DELIVERY_NOTE' } };
+        response.locals.auditSnapshots = { before, after };
+    }, { waitForAudit: false });
+    assert.equal(logs.length, 0);
+    allowAuditWrite();
+    await res.locals.auditPromise;
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].action, 'QUOTATION_STATUS_CHANGED');
+});
+
+test('other audited saves respond after capturing changes without waiting for the audit insert', async () => {
+    let allowAuditWrite;
+    const delayedWrite = new Promise(resolve => { allowAuditWrite = resolve; });
+    const { logs, tables, run } = await setup({ customers: [{ id: 5, customer_name: 'ชื่อก่อนบันทึก' }] }, () => delayedWrite);
+    const { res } = await run({ module: 'customer', entityType: 'customer', successAction: 'CUSTOMER_UPDATED' }, state => {
+        state.customers[0].customer_name = 'ชื่อที่บันทึก';
+    }, { id: '5', url: '/customers/5', waitForAudit: false });
+    assert.equal(logs.length, 0);
+    tables.customers[0].customer_name = 'ชื่อที่แก้ภายหลัง';
+    allowAuditWrite();
+    await res.locals.auditPromise;
+    assert.equal(logs[0].action, 'CUSTOMER_UPDATED');
+    assert.equal(logs[0].detail.before.customer_name, 'ชื่อก่อนบันทึก');
+    assert.equal(logs[0].detail.after.customer_name, 'ชื่อที่บันทึก');
+});
+
+test('a shared note deletion uses its before snapshot and its explicitly absent after snapshot', async () => {
+    const { logs, queries, run } = await setup();
+    await run({ module: 'shared_note', entityType: 'shared_note', successAction: 'SHARED_NOTE_DELETED', usesTransactionSnapshots: true }, (_, response) => {
+        const before = { entityType: 'shared_note', entityId: '5', name: 'ผู้จด', fields: { created_by_name: 'ผู้จด' }, groups: {} };
+        response.locals.auditSnapshots = { before, after: null };
+    }, { id: '5', url: '/shared-notes/5', method: 'DELETE' });
+    assert.equal(queries.some(sql => sql.includes('FROM shared_notes')), false);
+    assert.equal(logs[0].detail.after, null);
+    assert.equal(logs[0].detail.before.created_by_name, 'ผู้จด');
+});
+
 test('failed saves record the attempt without claiming it changed the document', async () => {
     const { logs, run } = await setup({ documents: [{ ...delivery }] });
     await run({}, null, { status: 409, body: { current_status: 'QUOTATION' }, response: { message: 'กรุณาโหลดข้อมูลล่าสุด' } });
@@ -117,6 +166,15 @@ test('editing an item description at the same price records a summary instead of
     assert.equal(logs.length, 1);
     assert.ok(logs[0].detail.changes.some(change => change.summary === 'แก้ไขรายการสินค้า'));
     assert.doesNotMatch(JSON.stringify(logs), /old-item|new-private-item-description/);
+});
+
+test('setting a page to view only updates the audited quotation total', async () => {
+    const { logs, run } = await setup({ documents: [{ ...delivery }], items: [
+        { description: 'สินค้า', quantity: 1, unit_price: 200, is_view_only: 0 },
+        { description: 'ราคาอ้างอิง', quantity: 2, unit_price: 25, is_view_only: 0 },
+    ] });
+    await run({}, tables => { tables.items[1].is_view_only = 1; });
+    assert.ok(logs[0].detail.changes.some(change => change.field === 'total' && change.before === 250 && change.after === 200));
 });
 
 test('shared note creation, editing and deletion record concise business events', async () => {
