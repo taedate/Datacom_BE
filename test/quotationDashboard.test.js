@@ -27,8 +27,9 @@ test('all dashboard panels use the same document scope and bound date parameters
 });
 
 test('numeric database results preserve current statuses and reveal undated or fallback dates', () => {
-    const response = dashboard.dashboardResponse(dashboard.parseDashboardFilters(), [[{ total: '8', QUOTATION: '2', DELIVERY_NOTE: '3', RECEIPT: '1', CANCELLED: '1', organizations: '2', agedDeliveryNotes: '2', oldestDays: '140', fallbackDates: '2', undated: '1', days30: '1', days90: '1' }], [{ customerName: 'หน่วยงาน', documentCount: '5', deliveryCount: '3', oldestDays: '140' }], [{ id: 'QT-1', ageDays: '140', dateSource: 'created_at' }]], new Date('2026-11-21T03:00:00Z'));
+    const response = dashboard.dashboardResponse(dashboard.parseDashboardFilters(), [[{ total: '8', QUOTATION: '2', DELIVERY_NOTE: '3', RECEIPT: '1', CANCELLED: '1', organizations: '2', agedDeliveryNotes: '2', oldestDays: '140', totalAmount: '12345.67', fallbackDates: '2', undated: '1', days30: '1', days90: '1' }], [{ customerName: 'หน่วยงาน', documentCount: '5', deliveryCount: '3', oldestDays: '140' }], [{ id: 'QT-1', ageDays: '140', dateSource: 'created_at' }]], new Date('2026-11-21T03:00:00Z'));
     assert.equal(response.summary.total, 8);
+    assert.equal(response.summary.totalAmount, 12345.67);
     assert.equal(response.statuses.reduce((sum, item) => sum + item.count, 0), 8);
     assert.equal(response.statuses.at(-1).status, 'OTHER');
     assert.equal(response.summary.undated, 1);
@@ -40,11 +41,23 @@ test('numeric database results preserve current statuses and reveal undated or f
 test('an empty dashboard contains zero counts and no invented oldest date', () => {
     const response = dashboard.dashboardResponse(dashboard.parseDashboardFilters(), [[], [], []]);
     assert.equal(response.summary.total, 0);
+    assert.equal(response.summary.totalAmount, 0);
     assert.equal(response.summary.oldestDays, null);
     assert.equal(response.totalPages, 0);
     assert.ok(response.agingBuckets.every(bucket => bucket.count === 0));
     assert.deepEqual(response.oldestOrganizations, []);
     assert.deepEqual(response.quotationOrganizations, []);
+});
+
+test('the dashboard amount sums priced items on included pages of delivery notes and receipts', () => {
+    const filters = dashboard.parseDashboardFilters({ customerName: 'A', ageDays: '90', page: '2' });
+    const [summary] = dashboard.dashboardQueries(filters, '2026-11-22');
+    const amount = summary.sql.match(/\(\s*SELECT COALESCE\(ROUND\(SUM[\s\S]*?\) AS totalAmount/)[0];
+    assert.match(amount, /SUM\(di\.quantity \* di\.unit_price\)/);
+    assert.match(amount, /FROM scoped s\s+JOIN document_sections ds ON ds.document_id = s.id AND ds.is_view_only = 0/);
+    assert.match(amount, /JOIN document_items di ON di.section_id = ds.id AND COALESCE\(di.is_desc_only, 0\) = 0/);
+    assert.match(amount, /WHERE s\.current_status IN \('DELIVERY_NOTE', 'RECEIPT'\)\s*\) AS totalAmount$/);
+    assert.doesNotMatch(amount, /age_days|LIMIT|OFFSET/);
 });
 
 test('monthly ranges fill calendar gaps and cap long selections at twelve months', () => {

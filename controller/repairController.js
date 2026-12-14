@@ -427,7 +427,7 @@ export async function updateCaseStatus(req, res) {
             return res.status(400).json({ message: 'error', error: 'caseId and caseStatus are required' });
         }
 
-        const [currentRows] = await database.query('SELECT caseStatus, dateComplete, dateDelivered FROM caseRepair WHERE caseId = ?', [caseId]);
+        const [currentRows] = await database.query('SELECT caseStatus, dateComplete FROM caseRepair WHERE caseId = ?', [caseId]);
         if (currentRows.length === 0) {
             return res.status(404).json({ message: 'error', error: 'Case not found' });
         }
@@ -446,16 +446,7 @@ export async function updateCaseStatus(req, res) {
             if (caseStatus === "ซ่อมเสร็จ" && !currentRows[0].dateComplete) {
                 extraFieldsSql += `, dateComplete = ?`;
                 extraParams.push(todayFormatted);
-            }
-            if (caseStatus === "ส่งมอบ" && !currentRows[0].dateDelivered) {
-                if (!currentRows[0].dateComplete) {
-                    extraFieldsSql += `, dateComplete = ?`;
-                    extraParams.push(todayFormatted);
-                }
-                extraFieldsSql += `, dateDelivered = ?`;
-                extraParams.push(todayFormatted);
-            }
-            if (caseStatus === REPAIR_RETURNED_STATUS) {
+            } else if (caseStatus === "ส่งมอบ" || caseStatus === REPAIR_RETURNED_STATUS) {
                 extraFieldsSql += `, dateDelivered = COALESCE(NULLIF(dateDelivered, ''), ?)`;
                 extraParams.push(todayFormatted);
             }

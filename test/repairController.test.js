@@ -16,7 +16,7 @@ async function setup(){
   if(text.startsWith('SELECT caseId, caseSN, caseStatus, dateDelivered'))return [structuredClone(state.rows.filter(row=>warranty.normalizeRepairSerial(row.caseSN)===params[0]))];
   if(text.startsWith('SELECT caseId, datePickUp, created_at FROM caseRepair'))return [structuredClone(state.rows.filter(row=>row.caseId===params[0]))];
   if(text.startsWith('SELECT * FROM caseRepair'))return [structuredClone(state.rows.filter(row=>row.caseId===params[0]))];
-  if(text.startsWith('SELECT caseStatus, dateComplete, dateDelivered FROM caseRepair'))return [structuredClone(state.rows.filter(row=>row.caseId===params[0]))];
+  if(text.startsWith('SELECT caseStatus, dateComplete FROM caseRepair'))return [structuredClone(state.rows.filter(row=>row.caseId===params[0]))];
   if(state.failWrite)throw new Error('write failed');
   if(text.startsWith('INSERT INTO caseRepair')){
    const fields=text.match(/caseRepair \(([^)]+)\)/)[1].split(',').map(value=>value.trim());let index=0;const row={updated_at:new Date(original.updated_at)};
@@ -109,6 +109,20 @@ test('returning equipment through the status menu preserves existing dates and i
  assert.equal(state.rows[0].dateDelivered, '2026-12-07');
  assert.equal(state.rows[0].dateComplete, '2026-12-06');
  assert.equal(state.queries.filter(query => query.sql.startsWith('UPDATE')).length, 1);
+});
+
+test('the delivery status menu fills only the delivery date and keeps existing dates', async () => {
+ for (const [dateComplete, dateDelivered] of [[null, null], ['2026-12-06', null], ['2026-12-06', '2026-12-07']]) {
+  const { call, state } = await setup();
+  Object.assign(state.rows[0], { dateComplete, dateDelivered });
+  const change = { caseId: 'PC-100', caseStatus: 'ส่งมอบ' };
+  assert.equal((await call('updateCaseStatus', change)).statusCode, 200);
+  assert.equal(state.rows[0].caseStatus, 'ส่งมอบ');
+  assert.equal(state.rows[0].dateComplete, dateComplete);
+  assert.equal(state.rows[0].dateDelivered, dateDelivered || records.getRepairDateInBangkok());
+  assert.equal((await call('updateCaseStatus', change)).statusCode, 200);
+  assert.equal(state.queries.filter(query => query.sql.startsWith('UPDATE')).length, 1);
+ }
 });
 
 test('warranty lookup normalizes S/N, uses the newest paid repair, and includes a clamped month-end expiry', async () => {

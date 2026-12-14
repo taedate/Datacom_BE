@@ -67,6 +67,13 @@ export function dashboardQueries(filters, today) {
         ${dashboardStatuses.map(([status]) => `COALESCE(SUM(current_status = '${status}'), 0) AS ${status}`).join(', ')},
         COALESCE(SUM(current_status = 'DELIVERY_NOTE' AND age_days >= ?), 0) AS agedDeliveryNotes,
         MAX(CASE WHEN current_status = 'DELIVERY_NOTE' THEN age_days END) AS oldestDays,
+        (
+            SELECT COALESCE(ROUND(SUM(di.quantity * di.unit_price), 2), 0)
+            FROM scoped s
+            JOIN document_sections ds ON ds.document_id = s.id AND ds.is_view_only = 0
+            JOIN document_items di ON di.section_id = ds.id AND COALESCE(di.is_desc_only, 0) = 0
+            WHERE s.current_status IN ('DELIVERY_NOTE', 'RECEIPT')
+        ) AS totalAmount,
         COALESCE(SUM(current_status = 'DELIVERY_NOTE' AND date_source = 'created_at' AND age_date IS NOT NULL), 0) AS fallbackDates,
         COALESCE(SUM(current_status = 'DELIVERY_NOTE' AND age_days BETWEEN 0 AND 29), 0) AS days0,
         COALESCE(SUM(current_status = 'DELIVERY_NOTE' AND age_days BETWEEN 30 AND 59), 0) AS days30,
@@ -148,7 +155,16 @@ export function dashboardResponse(filters, rows, generatedAt = new Date()) {
     const monthlyByMonth = new Map(monthlyRows.map(row => [row.month, row]));
     return {
         filters, generatedAt: generatedAt.toISOString(),
-        summary: { total: number(raw.total), organizations: number(raw.organizations), deliveryNotes: number(raw.DELIVERY_NOTE), agedDeliveryNotes: number(raw.agedDeliveryNotes), oldestDays: raw.oldestDays === null || raw.oldestDays === undefined ? null : number(raw.oldestDays), fallbackDates: number(raw.fallbackDates), undated: number(raw.undated) },
+        summary: {
+            total: number(raw.total),
+            organizations: number(raw.organizations),
+            deliveryNotes: number(raw.DELIVERY_NOTE),
+            agedDeliveryNotes: number(raw.agedDeliveryNotes),
+            oldestDays: raw.oldestDays === null || raw.oldestDays === undefined ? null : number(raw.oldestDays),
+            totalAmount: number(raw.totalAmount),
+            fallbackDates: number(raw.fallbackDates),
+            undated: number(raw.undated),
+        },
         statuses,
         agingBuckets: [['days0', '0–29 วัน'], ['days30', '30–59 วัน'], ['days60', '60–89 วัน'], ['days90', '90 วันขึ้นไป']].map(([key, label]) => ({ key, label, count: number(raw[key]) })),
         topOrganizations: organizationRows.map(row => ({ ...row, documentCount: number(row.documentCount), quotationCount: number(row.quotationCount), deliveryCount: number(row.deliveryCount), receiptCount: number(row.receiptCount), agedDeliveryCount: number(row.agedDeliveryCount), oldestDays: row.oldestDays === null ? null : number(row.oldestDays) })),
