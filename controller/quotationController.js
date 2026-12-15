@@ -170,6 +170,7 @@ export async function getPriceHistory(req, res) {
 
         let sql = `
             SELECT 
+                di.id as item_id,
                 d.id as document_id,
                 d.quotation_id,
                 d.customer_name,
@@ -227,7 +228,7 @@ export async function getPriceHistory(req, res) {
         };
         const sortCol = allowedSort[sort_by] || 'COALESCE(d.issue_date, d.created_at, d.updated_at)';
         const order = sort_order === 'asc' ? 'ASC' : 'DESC';
-        sql += ` ORDER BY ${sortCol} ${order} LIMIT ? OFFSET ?`;
+        sql += ` ORDER BY ${sortCol} ${order}, di.id DESC LIMIT ? OFFSET ?`;
         params.push(limit, offset);
 
         const [rows] = await database.query(sql, params);

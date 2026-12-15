@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import * as crypto from 'node:crypto';
 
 async function setup(initial = [{ id: 'QT-1410', current_status: 'DELIVERY_NOTE', delivery_note_no: 'IV6911001', is_borrow: 0 }], initialSections = []) {
-    const state = { documents: structuredClone(initial), sections: structuredClone(initialSections), queries: [], commits: 0, rollbacks: 0, released: false };
+    const state = { documents: structuredClone(initial), sections: structuredClone(initialSections), queries: [], priceHistoryReads: [], commits: 0, rollbacks: 0, released: false };
     let snapshot;
     const conn = {
         async beginTransaction() { snapshot = structuredClone({ documents: state.documents, sections: state.sections }); },
@@ -50,6 +50,10 @@ async function setup(initial = [{ id: 'QT-1410', current_status: 'DELIVERY_NOTE'
             if (query.includes('FROM document_sections ds LEFT JOIN document_items')) return [state.sections.filter(section => section.document_id === params[0]).map(section => ({ item_id: null, section_name: section.section_name, description: null, quantity: null, unit_price: null }))];
             if (query.startsWith('SELECT * FROM document_sections')) return [state.sections.filter(section => section.document_id === params[0])];
             if (query.startsWith('SELECT di.*')) return [[]];
+            if (query.includes('FROM document_items di JOIN document_sections ds ON ds.id = di.section_id JOIN documents d ON d.id = ds.document_id')) {
+                state.priceHistoryReads.push({ sql: query, params: [...params] });
+                return query.startsWith('SELECT COUNT') ? [[{ total: 25 }]] : [[{ item_id: 13 }]];
+            }
             if (query.includes('FROM documents d')) {
                 if (query.startsWith('SELECT COUNT')) return [[{ total: state.documents.length }]];
                 return [state.documents.map(doc => ({ ...doc, section_names: state.sections.filter(section => section.document_id === doc.id).map(section => section.section_name).join(', ') }))];
@@ -68,14 +72,29 @@ async function setup(initial = [{ id: 'QT-1410', current_status: 'DELIVERY_NOTE'
     const controller = new vm.SourceTextModule(await readFile(new URL('../controller/quotationController.js', import.meta.url), 'utf8'), { context });
     await controller.link(specifier => specifier.endsWith('/database.js') ? databaseModule : specifier.endsWith('/auditEntityService.js') ? auditModule : statusModule);
     await controller.evaluate();
-    async function request(handler, body, id = 'QT-1410') {
+    async function request(handler, body, id = 'QT-1410', query = {}) {
         const response = { statusCode: 200, locals: {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
-        await controller.namespace[handler]({ params: { id }, body, query: {} }, response);
+        await controller.namespace[handler]({ params: { id }, body, query }, response);
         if (!handler.startsWith('get')) assert.equal(state.released, true);
         return response;
     }
     return { state, request };
 }
+
+test('price history pages use a unique order for items with the same date', async () => {
+    const { state, request } = await setup();
+    const response = await request('getPriceHistory', {}, undefined, {
+        customerName: 'ลูกค้า', productName: 'หมึก', page: '2', itemsPerPage: '12',
+    });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.totalItems, 25);
+    assert.equal(response.body.data[0].item_id, 13);
+    const [count, results] = state.priceHistoryReads;
+    assert.deepEqual(count.params, ['%ลูกค้า%', '%หมึก%']);
+    assert.deepEqual(results.params, ['%ลูกค้า%', '%หมึก%', 12, 12]);
+    assert.match(results.sql, /SELECT di\.id as item_id,/);
+    assert.match(results.sql, /ORDER BY COALESCE\(d\.issue_date, d\.created_at, d\.updated_at\) DESC, di\.id DESC LIMIT \? OFFSET \?$/);
+});
 
 test('creating another delivery note leaves QT-1410 and its bill number unchanged', async () => {
     const { state, request } = await setup();

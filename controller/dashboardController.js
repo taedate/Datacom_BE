@@ -1,15 +1,13 @@
 import database from "../service/database.js";
-import jwt from 'jsonwebtoken';
+import { verifySessionToken } from '../middleware/authenticate.js';
 import cache from '../service/cache.js';
-
-const secret = 'DaranWeb';
 
 function verifyToken(req) {
     try {
         const authHeader = req.headers.authorization;
         if (!authHeader) return null;
         const token = authHeader.split(' ')[1];
-        return jwt.verify(token, secret);
+        return verifySessionToken(token);
     } catch (error) {
         return null;
     }

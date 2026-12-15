@@ -17,7 +17,7 @@ import {
     updateQuotationStatus
 } from '../controller/quotationController.js';
 import { auditEvent } from '../middleware/auditTrail.js';
-import { authenticate, optionalAuthenticate } from '../middleware/authenticate.js';
+import { authenticate, optionalAuthenticate, requireRole } from '../middleware/authenticate.js';
 import { getQuotationDashboard, getDashboardOrganizations } from '../controller/quotationDashboardController.js';
 
 const router = express.Router();
@@ -36,8 +36,8 @@ router.use(optionalAuthenticate);
 
 // Define routes
 router.get("/get-quotation-info", getAllQuotations);
-router.get('/quotation/dashboard', authenticate, getQuotationDashboard);
-router.get('/quotation/dashboard/organizations', authenticate, getDashboardOrganizations);
+router.get('/quotation/dashboard', authenticate, requireRole('admin'), getQuotationDashboard);
+router.get('/quotation/dashboard/organizations', authenticate, requireRole('admin'), getDashboardOrganizations);
 router.get('/quotation/customers/suggest', suggestQuotationCustomers);
 router.get('/quotation/delivery-notes/suggest', suggestDeliveryNotes);
 router.get('/quotation/next-doc-id', getNextQuotationDocId);

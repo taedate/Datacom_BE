@@ -1,9 +1,7 @@
 import database from "../service/database.js";
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
+import { signSessionToken, verifySessionToken } from '../middleware/authenticate.js';
 import { writeAuditLog } from '../service/auditLogService.js';
-
-const secret = process.env.JWT_SECRET || 'DaranWeb';
 
 // --- REGISTER (disabled: use /register-by-invite) ---
 export async function memberRegister(req, res) {
@@ -41,11 +39,7 @@ export async function memberLogin(req, res) {
         [user.userId]
       );
 
-      const token = jwt.sign(
-        { userName: user.userName, userId: user.userId, role: user.role || 'user' },
-        secret,
-        { expiresIn: '8h' }
-      );
+      const token = signSessionToken({ userName: user.userName, userId: user.userId, role: user.role || 'user' });
 
       return res.json({
         message: 'success',
@@ -70,7 +64,7 @@ export async function memberLogin(req, res) {
 export async function memberAuthen(req, res) {
     try {
         const token = req.headers.authorization.split(' ')[1];
-        const decoded = jwt.verify(token, secret);
+        const decoded = verifySessionToken(token);
         res.status(200).json({ message: 'ok', decoded });
     } catch (error) {
         console.error('Authen Error:', error);
@@ -88,7 +82,7 @@ export async function memberLogout(req, res) {
         }
 
         const token = authHeader.split(' ')[1];
-        const decoded = jwt.verify(token, secret);
+        const decoded = verifySessionToken(token);
 
         // ใน JWT ไม่ต้องเก็บ token ที่ backend, logout = ลบ token ที่ frontend
         res.status(200).json({ 

@@ -1,6 +1,18 @@
+import 'dotenv/config';
+import { randomBytes } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'DaranWeb';
+const configuredSecret = process.env.JWT_SECRET;
+// Use a process-specific key when no private key is configured.
+const JWT_SECRET = configuredSecret && configuredSecret !== 'DaranWeb' ? configuredSecret : randomBytes(32);
+
+export function signSessionToken(payload) {
+    return jwt.sign(payload, JWT_SECRET, { expiresIn: '8h' });
+}
+
+export function verifySessionToken(token) {
+    return jwt.verify(token, JWT_SECRET);
+}
 
 function extractToken(req) {
     const authHeader = req.headers.authorization;
@@ -35,7 +47,7 @@ export function authenticate(req, res, next) {
         return res.status(401).json({ message: 'error', code: 'FORBIDDEN', detail: 'No token provided' });
     }
     try {
-        req.user = jwt.verify(token, JWT_SECRET);
+        req.user = verifySessionToken(token);
         if (!req.user || !req.user.userId) {
             return res.status(401).json({ message: 'error', code: 'FORBIDDEN', detail: 'Invalid token payload' });
         }
@@ -72,7 +84,7 @@ export function optionalAuthenticate(req, _res, next) {
     }
 
     try {
-        const decoded = jwt.verify(token, JWT_SECRET);
+        const decoded = verifySessionToken(token);
         if (decoded && decoded.userId) {
             req.user = decoded;
             console.log(`[AUDIT-DEBUG] ${req.method} ${req.originalUrl || req.url} → userId=${decoded.userId} (${decoded.userName})`);

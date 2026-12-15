@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-import jwt from 'jsonwebtoken';
-import { authenticate } from '../middleware/authenticate.js';
+import { authenticate, signSessionToken } from '../middleware/authenticate.js';
 import { createSharedNotesTable } from '../db/run_shared_notes_migration.js';
 import * as crypto from 'node:crypto';
 import * as fileLibrary from '../service/sharedNoteFiles.js';
@@ -67,7 +66,7 @@ test('shared notes require a valid signed session', () => {
         authenticate({ headers: { authorization } }, res, () => { next = true; });
         assert.equal(res.statusCode, 401); assert.equal(next, false);
     }
-    const req = { headers: { authorization: `Bearer ${jwt.sign({ userId: 7, userName: 'ผู้จด' }, process.env.JWT_SECRET || 'DaranWeb')}` } };
+    const req = { headers: { authorization: `Bearer ${signSessionToken({ userId: 7, userName: 'ผู้จด' })}` } };
     let next = false;
     authenticate(req, response(), () => { next = true; });
     assert.equal(next, true); assert.equal(req.user.userId, 7);
